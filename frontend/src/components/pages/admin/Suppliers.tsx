@@ -30,7 +30,16 @@ const getAuthHeader = () => {
   return { headers: { Authorization: `Bearer ${token}` } };
 };
 
-const API_BASE_URL = "https://hodan-pos-system.onrender.com/api";
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "https://hodan-pos-system.onrender.com/api";
+const SUPPLIERS_URL = `${API_BASE_URL}/suppliers`;
+
+const extractSuppliersArray = (payload: any): Supplier[] => {
+  const candidate = payload?.data ?? payload;
+  if (Array.isArray(candidate)) return candidate;
+  if (Array.isArray(candidate?.suppliers)) return candidate.suppliers;
+  return [];
+};
 
 export const Suppliers: React.FC = () => {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -51,12 +60,11 @@ export const Suppliers: React.FC = () => {
   const fetchSuppliers = async () => {
     try {
       setLoading(true);
-      const response = await axios.get(API_BASE_URL, getAuthHeader());
-      // Backend response format Check (req.data.data ama req.data)
-      const data = response.data.data || response.data;
-      setSuppliers(data);
+      const response = await axios.get(SUPPLIERS_URL, getAuthHeader());
+      setSuppliers(extractSuppliersArray(response.data));
     } catch (error: any) {
       console.error("Error fetching suppliers:", error);
+      setSuppliers([]);
       alert(error.response?.data?.message || "Failed to load suppliers");
     } finally {
       setLoading(false);
@@ -92,13 +100,13 @@ export const Suppliers: React.FC = () => {
       if (editingSupplier) {
         // UPDATE (PUT)
         await axios.put(
-          `${API_BASE_URL}/${editingSupplier.id}`,
+          `${SUPPLIERS_URL}/${editingSupplier.id}`,
           formData,
           getAuthHeader()
         );
       } else {
         // CREATE (POST)
-        await axios.post(API_BASE_URL, formData, getAuthHeader());
+        await axios.post(SUPPLIERS_URL, formData, getAuthHeader());
       }
       setIsModalOpen(false);
       fetchSuppliers(); // Refresh data
@@ -115,7 +123,7 @@ export const Suppliers: React.FC = () => {
     if (!window.confirm("Ma xaqiijinaysaa in aad tirtirto Supplier-kan?")) return;
 
     try {
-      await axios.delete(`${API_BASE_URL}/${id}`, getAuthHeader());
+      await axios.delete(`${SUPPLIERS_URL}/${id}`, getAuthHeader());
       fetchSuppliers(); // Refresh list
     } catch (error: any) {
       console.error("Error deleting supplier:", error);
@@ -123,10 +131,11 @@ export const Suppliers: React.FC = () => {
     }
   };
 
-  const filteredSuppliers = suppliers.filter(
+  const safeSuppliers = Array.isArray(suppliers) ? suppliers : [];
+  const filteredSuppliers = safeSuppliers.filter(
     (s) =>
-      s.name.toLowerCase().includes(search.toLowerCase()) ||
-      s.phoneNumber.includes(search)
+      (s?.name || "").toLowerCase().includes(search.toLowerCase()) ||
+      (s?.phoneNumber || "").includes(search)
   );
 
   return (
@@ -161,7 +170,7 @@ export const Suppliers: React.FC = () => {
                 Total Suppliers
               </p>
               <h3 className="text-3xl font-bold text-white mt-1">
-                {suppliers.length}
+                {safeSuppliers.length}
               </h3>
             </div>
             <div className="p-3 bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 rounded-xl group-hover:scale-110 transition-transform">
@@ -237,7 +246,7 @@ export const Suppliers: React.FC = () => {
                   >
                     <td className="p-4 pl-6 font-medium text-white flex items-center gap-3">
                       <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-600/20 border border-cyan-500/30 flex items-center justify-center text-cyan-400 font-bold text-base group-hover:border-cyan-400/60 transition-colors">
-                        {supplier.name.charAt(0)}
+                        {(supplier.name || "?").charAt(0)}
                       </div>
                       <div>
                         <div className="font-semibold text-slate-100">
