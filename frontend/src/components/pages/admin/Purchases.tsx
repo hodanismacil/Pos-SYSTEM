@@ -4,13 +4,11 @@ import {
   ShoppingCart,
   Plus,
   Trash2,
-  Search,
   Sparkles,
   Loader2,
   Building2,
   PackageCheck,
   Calendar,
-  DollarSign,
   X,
   Eye,
 } from "lucide-react";
@@ -51,11 +49,20 @@ interface Purchase {
   purchaseItems: PurchaseItem[];
 }
 
-const API_BASE_URL = "https://hodan-pos-system.onrender.com/api";
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "https://hodan-pos-system.onrender.com/api";
 
 const getAuthHeader = () => {
   const token = localStorage.getItem("token");
   return { headers: { Authorization: `Bearer ${token}` } };
+};
+
+const extractArray = <T,>(payload: any, key?: string): T[] => {
+  const candidate = payload?.data ?? payload;
+  if (Array.isArray(candidate)) return candidate;
+  if (key && Array.isArray(candidate?.[key])) return candidate[key];
+  if (Array.isArray(candidate?.items)) return candidate.items;
+  return [];
 };
 
 export const Purchases: React.FC = () => {
@@ -87,11 +94,14 @@ export const Purchases: React.FC = () => {
         axios.get(`${API_BASE_URL}/products`, getAuthHeader()),
       ]);
 
-      setPurchases(resPurchases.data.data || resPurchases.data);
-      setSuppliers(resSuppliers.data.data || resSuppliers.data);
-      setProducts(resProducts.data.data || resProducts.data);
+      setPurchases(extractArray<Purchase>(resPurchases.data, "purchases"));
+      setSuppliers(extractArray<Supplier>(resSuppliers.data, "suppliers"));
+      setProducts(extractArray<Product>(resProducts.data, "products"));
     } catch (error: any) {
       console.error("Error fetching data:", error);
+      setPurchases([]);
+      setSuppliers([]);
+      setProducts([]);
       alert(error.response?.data?.message || "Failed to load purchases data");
     } finally {
       setLoading(false);
@@ -105,7 +115,7 @@ export const Purchases: React.FC = () => {
   // Handle Product Select in Restock Form
   const handleProductSelect = (pId: number) => {
     setSelectedProductId(pId);
-    const prod = products.find((p) => p.id === pId);
+    const prod = safeProducts.find((p) => p.id === pId);
     if (prod) setCostPrice(prod.price);
   };
 
@@ -200,6 +210,10 @@ export const Purchases: React.FC = () => {
     }
   };
 
+  const safePurchases = Array.isArray(purchases) ? purchases : [];
+  const safeSuppliers = Array.isArray(suppliers) ? suppliers : [];
+  const safeProducts = Array.isArray(products) ? products : [];
+
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-100 p-6 space-y-8 font-sans">
       {/* HEADER SECTION */}
@@ -215,7 +229,12 @@ export const Purchases: React.FC = () => {
         </div>
 
         <button
-          onClick={() => setIsModalOpen(true)}
+          onClick={() => {
+            setIsModalOpen(true);
+            if (safeSuppliers.length === 0 || safeProducts.length === 0) {
+              fetchData();
+            }
+          }}
           className="flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold px-5 py-3 rounded-xl shadow-[0_0_20px_rgba(6,182,212,0.4)] transition-all transform hover:-translate-y-0.5 active:translate-y-0"
         >
           <Plus className="w-5 h-5 stroke-[2.5]" />
@@ -230,7 +249,7 @@ export const Purchases: React.FC = () => {
             <Loader2 className="w-6 h-6 animate-spin" />
             <span>Loading purchases history...</span>
           </div>
-        ) : purchases.length === 0 ? (
+        ) : safePurchases.length === 0 ? (
           <div className="text-center p-12 text-slate-500">
             No purchase records found in the database.
           </div>
@@ -248,7 +267,7 @@ export const Purchases: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-sm">
-                {purchases.map((purchase) => (
+                {safePurchases.map((purchase) => (
                   <tr
                     key={purchase.id}
                     className="hover:bg-slate-800/30 transition-colors group"
@@ -269,12 +288,14 @@ export const Purchases: React.FC = () => {
                       </div>
                     </td>
                     <td className="p-4 font-bold text-emerald-400">
-                      ${purchase.totalAmount.toFixed(2)}
+                      ${Number(purchase.totalAmount || 0).toFixed(2)}
                     </td>
                     <td className="p-4 text-slate-400 text-xs">
                       <div className="flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                        {new Date(purchase.createdAt).toLocaleDateString()}
+                        {purchase.createdAt
+                          ? new Date(purchase.createdAt).toLocaleDateString()
+                          : "N/A"}
                       </div>
                     </td>
                     <td className="p-4 pr-6 text-right">
@@ -327,16 +348,23 @@ export const Purchases: React.FC = () => {
                 <select
                   required
                   value={supplierId}
-                  onChange={(e) => setSupplierId(Number(e.target.value))}
+                  onChange={(e) =>
+                    setSupplierId(e.target.value ? Number(e.target.value) : "")
+                  }
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-cyan-500 transition-all"
                 >
                   <option value="">-- Choose Supplier --</option>
-                  {suppliers.map((s) => (
+                  {safeSuppliers.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
                     </option>
                   ))}
                 </select>
+                {safeSuppliers.length === 0 && (
+                  <p className="text-xs text-amber-400 mt-1.5">
+                    Ma jiraan suppliers ku jira liiska. Fadlan marka hore ku dar supplier bogga Suppliers.
+                  </p>
+                )}
               </div>
 
               {/* ADD ITEM TO CART SECTION */}
@@ -347,11 +375,13 @@ export const Purchases: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <select
                     value={selectedProductId}
-                    onChange={(e) => handleProductSelect(Number(e.target.value))}
+                    onChange={(e) =>
+                      handleProductSelect(e.target.value ? Number(e.target.value) : 0)
+                    }
                     className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
                   >
                     <option value="">-- Product --</option>
-                    {products.map((p) => (
+                    {safeProducts.map((p) => (
                       <option key={p.id} value={p.id}>
                         {p.name}
                       </option>
@@ -399,7 +429,7 @@ export const Purchases: React.FC = () => {
                   </thead>
                   <tbody className="divide-y divide-slate-800/60">
                     {cartItems.map((item, index) => {
-                      const prod = products.find((p) => p.id === item.productId);
+                      const prod = safeProducts.find((p) => p.id === item.productId);
                       return (
                         <tr key={index}>
                           <td className="p-3 font-medium text-slate-200">
@@ -476,16 +506,18 @@ export const Purchases: React.FC = () => {
 
             <div className="text-xs space-y-1 text-slate-300">
               <p>
-                <strong>Supplier:</strong> {selectedPurchase.supplier?.name}
+                <strong>Supplier:</strong> {selectedPurchase.supplier?.name || "N/A"}
               </p>
               <p>
                 <strong>Date:</strong>{" "}
-                {new Date(selectedPurchase.createdAt).toLocaleString()}
+                {selectedPurchase.createdAt
+                  ? new Date(selectedPurchase.createdAt).toLocaleString()
+                  : "N/A"}
               </p>
               <p>
                 <strong>Total Amount:</strong>{" "}
                 <span className="text-emerald-400 font-bold">
-                  ${selectedPurchase.totalAmount}
+                  ${Number(selectedPurchase.totalAmount || 0).toFixed(2)}
                 </span>
               </p>
             </div>
@@ -501,7 +533,7 @@ export const Purchases: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
-                  {selectedPurchase.purchaseItems?.map((item) => (
+                  {(selectedPurchase.purchaseItems || []).map((item) => (
                     <tr key={item.id}>
                       <td className="p-2.5 text-slate-200">{item.productName}</td>
                       <td className="p-2.5 text-slate-300">{item.quantity}</td>
