@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import api from "../../api/api";
 import {
   Search,
@@ -39,6 +39,15 @@ interface CartItem {
   quantity: number;
 }
 
+interface StoreSettingsInfo {
+  storeName: string;
+  phone: string;
+  address: string;
+  currency: string;
+  tax: number;
+  receiptFooter: string;
+}
+
 type PaymentMethod = "CASH" | "ZAAD" | "EDAHAB" | "SAHAL" | "CARD";
 
 interface CompletedSale {
@@ -47,16 +56,43 @@ interface CompletedSale {
   customerName: string;
   items: { name: string; price: number; quantity: number }[];
   subtotal: number;
-  total: number;
   discount?: number;
+  taxAmount?: number;
+  total: number;
   paidAmount: number;
   changeAmount: number;
   paymentMethod: PaymentMethod;
+  storeInfo: StoreSettingsInfo;
 }
+
+const DEFAULT_STORE_INFO: StoreSettingsInfo = {
+  storeName: "My POS Store",
+  phone: "",
+  address: "",
+  currency: "USD",
+  tax: 0,
+  receiptFooter: "Thank you for your business!",
+};
+
+const formatCurrencySymbol = (currency?: string) => {
+  switch ((currency || "USD").toUpperCase()) {
+    case "SOS":
+      return "SOS ";
+    case "EUR":
+      return "€";
+    case "GBP":
+      return "£";
+    case "USD":
+    default:
+      return "$";
+  }
+};
 
 const Sales = () => {
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [storeSettings, setStoreSettings] =
+    useState<StoreSettingsInfo>(DEFAULT_STORE_INFO);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [search, setSearch] = useState("");
   const [customerId, setCustomerId] = useState("");
@@ -67,9 +103,30 @@ const Sales = () => {
   const [processingSale, setProcessingSale] = useState(false);
 
   // Receipt Modal State
-  const [completedSaleData, setCompletedSaleData] = useState<CompletedSale | null>(null);
+  const [completedSaleData, setCompletedSaleData] =
+    useState<CompletedSale | null>(null);
 
-  // FETCH PRODUCTS + CUSTOMERS
+  const fetchStoreSettings = useCallback(async () => {
+    try {
+      const response = await api.get("/settings");
+      const raw = response.data?.data ?? response.data?.settings ?? response.data;
+      if (raw) {
+        setStoreSettings({
+          storeName: raw.storeName || DEFAULT_STORE_INFO.storeName,
+          phone: raw.phone || "",
+          address: raw.address || "",
+          currency: raw.currency || DEFAULT_STORE_INFO.currency,
+          tax: raw.tax !== undefined && raw.tax !== null ? Number(raw.tax) : 0,
+          receiptFooter:
+            raw.receiptFooter || DEFAULT_STORE_INFO.receiptFooter,
+        });
+      }
+    } catch (error) {
+      console.error("Error loading store settings for receipt:", error);
+    }
+  }, []);
+
+  // FETCH PRODUCTS + CUSTOMERS + STORE SETTINGS
   useEffect(() => {
     const fetchData = async () => {
       try {
@@ -86,6 +143,8 @@ const Sales = () => {
         if (customersResponse.data.success) {
           setCustomers(customersResponse.data.data);
         }
+
+        await fetchStoreSettings();
       } catch (error) {
         console.error("Error loading POS data:", error);
       } finally {
@@ -94,22 +153,35 @@ const Sales = () => {
     };
 
     fetchData();
-  }, []);
+
+    const handleSettingsUpdated = () => {
+      fetchStoreSettings();
+    };
+
+    window.addEventListener("posSettingsUpdated", handleSettingsUpdated);
+    return () => {
+      window.removeEventListener("posSettingsUpdated", handleSettingsUpdated);
+    };
+  }, [fetchStoreSettings]);
+
+  const currencyPrefix = formatCurrencySymbol(storeSettings.currency);
 
   // EXPORT TO EXCEL / CSV FUNCTION
   const exportCartToExcel = () => {
     if (cart.length === 0) {
-      alert("Cart-ku waa madhan yahay! Ku dar alaab si aad xogta u export-garayso.");
+      alert(
+        "Cart-ku waa madhan yahay! Ku dar alaab si aad xogta u export-garayso."
+      );
       return;
     }
 
     const exportData = cart.map((item, index) => ({
       "#": index + 1,
       "Product Name": item.product.name,
-      "SKU": item.product.sku,
-      "Price ($)": item.product.price.toFixed(2),
-      "Quantity": item.quantity,
-      "Total ($)": (item.product.price * item.quantity).toFixed(2),
+      SKU: item.product.sku,
+      Price: item.product.price.toFixed(2),
+      Quantity: item.quantity,
+      Total: (item.product.price * item.quantity).toFixed(2),
     }));
 
     const headers = Object.keys(exportData[0]).join(",");
@@ -156,7 +228,9 @@ const Sales = () => {
     }
 
     setCart((currentCart) => {
-      const existing = currentCart.find((item) => item.product.id === product.id);
+      const existing = currentCart.find(
+        (item) => item.product.id === product.id
+      );
 
       if (existing) {
         if (existing.quantity >= product.stock) {
@@ -197,18 +271,27 @@ const Sales = () => {
   };
 
   const removeFromCart = (productId: number) => {
-    setCart((currentCart) => currentCart.filter((item) => item.product.id !== productId));
+    setCart((currentCart) =>
+      currentCart.filter((item) => item.product.id !== productId)
+    );
   };
 
-  // TOTALS & DISCOUNT COMPUTATION
+  // TOTALS, TAX & DISCOUNT COMPUTATION
   const subtotalAmount = useMemo(() => {
-    return cart.reduce((total, item) => total + item.product.price * item.quantity, 0);
+    return cart.reduce(
+      (total, item) => total + item.product.price * item.quantity,
+      0
+    );
   }, [cart]);
 
-  const discountVal = Number(discount) || 0;
-  const finalTotal = Math.max(0, subtotalAmount - discountVal);
+  const discountVal = Math.max(0, Number(discount) || 0);
+  const afterDiscount = Math.max(0, subtotalAmount - discountVal);
+  const taxRate = Math.max(0, Number(storeSettings.tax) || 0);
+  const taxAmount = (afterDiscount * taxRate) / 100;
+  const finalTotal = afterDiscount + taxAmount;
 
-  const paid = Number(paidAmount) || (paymentMethod !== "CASH" ? finalTotal : 0);
+  const paid =
+    Number(paidAmount) || (paymentMethod !== "CASH" ? finalTotal : 0);
   const changeAmount = paid >= finalTotal ? paid - finalTotal : 0;
 
   // COMPLETE SALE
@@ -219,7 +302,9 @@ const Sales = () => {
     }
 
     if (paid < finalTotal) {
-      alert(`Paid amount must be at least $${finalTotal.toFixed(2)}`);
+      alert(
+        `Paid amount must be at least ${currencyPrefix}${finalTotal.toFixed(2)}`
+      );
       return;
     }
 
@@ -231,6 +316,7 @@ const Sales = () => {
         paymentMethod,
         paidAmount: paid,
         discount: discountVal,
+        taxAmount,
         items: cart.map((item) => ({
           productId: item.product.id,
           quantity: item.quantity,
@@ -240,12 +326,16 @@ const Sales = () => {
       const response = await api.post("/sales", payload);
 
       if (response.data.success) {
-        const selectedCustomer = customers.find((c) => c.id === Number(customerId));
+        const selectedCustomer = customers.find(
+          (c) => c.id === Number(customerId)
+        );
 
         const saleReceipt: CompletedSale = {
           id: response.data.data?.id || Date.now(),
           date: new Date().toLocaleString(),
-          customerName: selectedCustomer ? selectedCustomer.name : "Walk-in Customer",
+          customerName: selectedCustomer
+            ? selectedCustomer.name
+            : "Walk-in Customer",
           items: cart.map((item) => ({
             name: item.product.name,
             price: item.product.price,
@@ -253,10 +343,12 @@ const Sales = () => {
           })),
           subtotal: subtotalAmount,
           discount: discountVal,
+          taxAmount,
           total: finalTotal,
           paidAmount: paid,
-          changeAmount: changeAmount,
-          paymentMethod: paymentMethod,
+          changeAmount,
+          paymentMethod,
+          storeInfo: { ...storeSettings },
         };
 
         setCompletedSaleData(saleReceipt);
@@ -293,6 +385,9 @@ const Sales = () => {
   const handlePrint = () => {
     window.print();
   };
+
+  const activeReceiptStore = completedSaleData?.storeInfo || storeSettings;
+  const activeReceiptPrefix = formatCurrencySymbol(activeReceiptStore.currency);
 
   return (
     <div className="space-y-6">
@@ -380,7 +475,9 @@ const Sales = () => {
           ) : (
             <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
               {filteredProducts.map((product) => {
-                const cartItem = cart.find((item) => item.product.id === product.id);
+                const cartItem = cart.find(
+                  (item) => item.product.id === product.id
+                );
                 const quantityInCart = cartItem?.quantity || 0;
                 const outOfStock = product.stock <= 0;
 
@@ -417,7 +514,8 @@ const Sales = () => {
 
                       <div className="mt-3 flex items-center justify-between">
                         <span className="text-lg font-bold text-purple-400">
-                          ${product.price.toFixed(2)}
+                          {currencyPrefix}
+                          {product.price.toFixed(2)}
                         </span>
                         <span
                           className={`text-xs ${
@@ -496,7 +594,8 @@ const Sales = () => {
                         {item.product.name}
                       </p>
                       <p className="mt-1 text-xs text-purple-400">
-                        ${item.product.price.toFixed(2)}
+                        {currencyPrefix}
+                        {item.product.price.toFixed(2)}
                       </p>
                     </div>
                     <button
@@ -527,7 +626,8 @@ const Sales = () => {
                     </div>
 
                     <span className="text-sm font-bold text-white">
-                      ${(item.product.price * item.quantity).toFixed(2)}
+                      {currencyPrefix}
+                      {(item.product.price * item.quantity).toFixed(2)}
                     </span>
                   </div>
                 </div>
@@ -595,7 +695,7 @@ const Sales = () => {
             <div className="mt-4">
               <label className="mb-2 flex items-center gap-2 text-xs font-medium text-slate-400">
                 <Tag size={14} />
-                Discount ($)
+                Discount ({currencyPrefix.trim()})
               </label>
               <input
                 type="number"
@@ -611,19 +711,35 @@ const Sales = () => {
             <div className="mt-5 space-y-3">
               <div className="flex justify-between text-sm">
                 <span className="text-slate-400">Subtotal</span>
-                <span className="text-white">${subtotalAmount.toFixed(2)}</span>
+                <span className="text-white">
+                  {currencyPrefix}
+                  {subtotalAmount.toFixed(2)}
+                </span>
               </div>
               {discountVal > 0 && (
                 <div className="flex justify-between text-sm text-red-400">
                   <span>Discount</span>
-                  <span>-${discountVal.toFixed(2)}</span>
+                  <span>
+                    -{currencyPrefix}
+                    {discountVal.toFixed(2)}
+                  </span>
+                </div>
+              )}
+              {taxRate > 0 && (
+                <div className="flex justify-between text-sm text-slate-300">
+                  <span>Tax ({taxRate}%)</span>
+                  <span>
+                    {currencyPrefix}
+                    {taxAmount.toFixed(2)}
+                  </span>
                 </div>
               )}
               <div className="border-t border-white/10 pt-3">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-white">Total</span>
                   <span className="text-2xl font-bold text-purple-400">
-                    ${finalTotal.toFixed(2)}
+                    {currencyPrefix}
+                    {finalTotal.toFixed(2)}
                   </span>
                 </div>
               </div>
@@ -647,7 +763,8 @@ const Sales = () => {
             <div className="mt-3 flex items-center justify-between rounded-xl bg-emerald-500/10 px-4 py-3">
               <span className="text-sm text-emerald-400">Change</span>
               <span className="font-bold text-emerald-400">
-                ${changeAmount.toFixed(2)}
+                {currencyPrefix}
+                {changeAmount.toFixed(2)}
               </span>
             </div>
 
@@ -688,17 +805,40 @@ const Sales = () => {
               </button>
             </div>
 
-            <div id="printable-receipt" className="font-mono text-sm text-slate-800">
+            <div
+              id="printable-receipt"
+              className="font-mono text-sm text-slate-800"
+            >
               <div className="mb-3 border-b border-dashed border-gray-400 pb-3 text-center">
-                <h2 className="text-xl font-bold uppercase tracking-wider">POS STORE</h2>
-                <p className="text-xs text-gray-500">Hargeisa, Somalia</p>
-                <p className="text-xs text-gray-500">Invoice: #{completedSaleData.id}</p>
-                <p className="text-xs text-gray-500">{completedSaleData.date}</p>
+                <h2 className="text-xl font-bold uppercase tracking-wider">
+                  {activeReceiptStore.storeName}
+                </h2>
+                {activeReceiptStore.address && (
+                  <p className="text-xs text-gray-500">
+                    {activeReceiptStore.address}
+                  </p>
+                )}
+                {activeReceiptStore.phone && (
+                  <p className="text-xs text-gray-500">
+                    Tel: {activeReceiptStore.phone}
+                  </p>
+                )}
+                <p className="text-xs text-gray-500">
+                  Invoice: #{completedSaleData.id}
+                </p>
+                <p className="text-xs text-gray-500">
+                  {completedSaleData.date}
+                </p>
               </div>
 
               <div className="mb-3 text-xs">
-                <p><strong>Customer:</strong> {completedSaleData.customerName}</p>
-                <p><strong>Payment Method:</strong> {completedSaleData.paymentMethod}</p>
+                <p>
+                  <strong>Customer:</strong> {completedSaleData.customerName}
+                </p>
+                <p>
+                  <strong>Payment Method:</strong>{" "}
+                  {completedSaleData.paymentMethod}
+                </p>
               </div>
 
               <table className="mb-3 w-full border-b border-dashed border-gray-400 pb-2 text-left text-xs">
@@ -713,11 +853,17 @@ const Sales = () => {
                 <tbody>
                   {completedSaleData.items.map((item, index) => (
                     <tr key={index}>
-                      <td className="max-w-[100px] truncate py-1">{item.name}</td>
+                      <td className="max-w-[100px] truncate py-1">
+                        {item.name}
+                      </td>
                       <td className="text-center">{item.quantity}</td>
-                      <td className="text-right">${item.price.toFixed(2)}</td>
                       <td className="text-right">
-                        ${(item.quantity * item.price).toFixed(2)}
+                        {activeReceiptPrefix}
+                        {item.price.toFixed(2)}
+                      </td>
+                      <td className="text-right">
+                        {activeReceiptPrefix}
+                        {(item.quantity * item.price).toFixed(2)}
                       </td>
                     </tr>
                   ))}
@@ -727,30 +873,56 @@ const Sales = () => {
               <div className="mb-3 space-y-1 border-b border-dashed border-gray-400 pb-3 text-xs">
                 <div className="flex justify-between">
                   <span>Subtotal:</span>
-                  <span>${completedSaleData.subtotal.toFixed(2)}</span>
+                  <span>
+                    {activeReceiptPrefix}
+                    {completedSaleData.subtotal.toFixed(2)}
+                  </span>
                 </div>
-                {!!completedSaleData.discount && completedSaleData.discount > 0 && (
-                  <div className="flex justify-between">
-                    <span>Discount:</span>
-                    <span>-${completedSaleData.discount.toFixed(2)}</span>
-                  </div>
-                )}
+                {!!completedSaleData.discount &&
+                  completedSaleData.discount > 0 && (
+                    <div className="flex justify-between">
+                      <span>Discount:</span>
+                      <span>
+                        -{activeReceiptPrefix}
+                        {completedSaleData.discount.toFixed(2)}
+                      </span>
+                    </div>
+                  )}
+                {!!completedSaleData.taxAmount &&
+                  completedSaleData.taxAmount > 0 && (
+                    <div className="flex justify-between">
+                      <span>Tax ({activeReceiptStore.tax}%):</span>
+                      <span>
+                        {activeReceiptPrefix}
+                        {completedSaleData.taxAmount.toFixed(2)}
+                      </span>
+                    </div>
+                  )}
                 <div className="flex justify-between font-bold">
                   <span>TOTAL:</span>
-                  <span>${completedSaleData.total.toFixed(2)}</span>
+                  <span>
+                    {activeReceiptPrefix}
+                    {completedSaleData.total.toFixed(2)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span>Paid Amount:</span>
-                  <span>${completedSaleData.paidAmount.toFixed(2)}</span>
+                  <span>
+                    {activeReceiptPrefix}
+                    {completedSaleData.paidAmount.toFixed(2)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span>Change:</span>
-                  <span>${completedSaleData.changeAmount.toFixed(2)}</span>
+                  <span>
+                    {activeReceiptPrefix}
+                    {completedSaleData.changeAmount.toFixed(2)}
+                  </span>
                 </div>
               </div>
 
               <div className="text-center text-[10px] text-gray-500">
-                <p>Mahadsanid! Waad ku mahadsantahay iibsigaaga.</p>
+                <p>{activeReceiptStore.receiptFooter}</p>
               </div>
             </div>
 
