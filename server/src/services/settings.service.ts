@@ -1,14 +1,27 @@
 import prisma from "../config/prisma";
 
+const settingsSelect = {
+  id: true,
+  storeName: true,
+  phone: true,
+  address: true,
+  currency: true,
+  tax: true,
+  receiptFooter: true,
+  createdAt: true,
+  updatedAt: true,
+};
+
 // ===============================
 // GET SETTINGS
 // ===============================
 
 export const getSettings = async () => {
-  let settings = await prisma.storeSettings.findFirst();
+  let settings = await prisma.storeSettings.findFirst({
+    orderBy: { id: "asc" },
+    select: settingsSelect,
+  });
 
-  // Haddii settings-ku uusan jirin,
-  // samee default settings
   if (!settings) {
     settings = await prisma.storeSettings.create({
       data: {
@@ -19,6 +32,7 @@ export const getSettings = async () => {
         tax: 0,
         receiptFooter: "Thank you for your business!",
       },
+      select: settingsSelect,
     });
   }
 
@@ -37,12 +51,13 @@ export const updateSettings = async (
   tax: number,
   receiptFooter: string
 ) => {
-  // Hubi settings-ka jira
-  let settings = await prisma.storeSettings.findFirst();
+  const existing = await prisma.storeSettings.findFirst({
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
 
-  // Haddii uusan jirin, samee
-  if (!settings) {
-    settings = await prisma.storeSettings.create({
+  if (!existing) {
+    return prisma.storeSettings.create({
       data: {
         storeName,
         phone,
@@ -51,26 +66,22 @@ export const updateSettings = async (
         tax,
         receiptFooter,
       },
+      select: settingsSelect,
     });
-
-    return settings;
   }
 
-  // Haddii uu jiro, update garee
-  const updatedSettings =
-    await prisma.storeSettings.update({
-      where: {
-        id: settings.id,
-      },
-      data: {
-        storeName,
-        phone,
-        address,
-        currency,
-        tax,
-        receiptFooter,
-      },
-    });
-
-  return updatedSettings;
+  return prisma.storeSettings.update({
+    where: {
+      id: existing.id,
+    },
+    data: {
+      storeName,
+      phone,
+      address,
+      currency,
+      tax,
+      receiptFooter,
+    },
+    select: settingsSelect,
+  });
 };
