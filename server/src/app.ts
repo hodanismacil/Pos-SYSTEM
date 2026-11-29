@@ -24,6 +24,13 @@ app.use(
     credentials: true, // Si uu u ogolaado headers & cookies
   })
 );
+
+app.get("/api", (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "POS API is online",
+  });
+});
 app.use(express.json());
  app.use("/api/users", userRoutes);
  app.use("/api/categories", categoryRoutes );
