@@ -277,19 +277,20 @@ const Sales = () => {
   };
 
   // TOTALS, TAX & DISCOUNT COMPUTATION
+  // TOTALS, TAX & DISCOUNT COMPUTATION
   const subtotalAmount = useMemo(() => {
-    return cart.reduce(
-      (total, item) => total + item.product.price * item.quantity,
-      0
+    return Number(
+      cart
+        .reduce((total, item) => total + item.product.price * item.quantity, 0)
+        .toFixed(2)
     );
   }, [cart]);
 
-  const discountVal = Math.max(0, Number(discount) || 0);
-  const afterDiscount = Math.max(0, subtotalAmount - discountVal);
+  const discountVal = Number(Math.max(0, Number(discount) || 0).toFixed(2));
+  const afterDiscount = Number(Math.max(0, subtotalAmount - discountVal).toFixed(2));
   const taxRate = Math.max(0, Number(storeSettings.tax) || 0);
-  const taxAmount = (afterDiscount * taxRate) / 100;
-  const finalTotal = afterDiscount + taxAmount;
-
+  const taxAmount = Number(((afterDiscount * taxRate) / 100).toFixed(2));
+  const finalTotal = Number((afterDiscount + taxAmount).toFixed(2));
   const paid =
     Number(paidAmount) || (paymentMethod !== "CASH" ? finalTotal : 0);
   const changeAmount = paid >= finalTotal ? paid - finalTotal : 0;
